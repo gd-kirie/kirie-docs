@@ -72,6 +72,15 @@ callbacks but leaves node and WebView ownership with `KirieNode`.
 The wrapper derives from Godot `RefCounted`. Disposal also releases its own
 native wrapper object.
 
+`KirieNode` forwards its effective CanvasItem visibility, including initial and ancestor visibility, to the existing WebView.
+This follows the [Godot visibility contract](https://docs.godotengine.org/en/stable/classes/class_canvasitem.html#class-canvasitem-signal-visibility-changed).
+Android changes the native View visibility on the UI thread.
+iOS changes the container UIView visibility on the main actor.
+Desktop CEF uses Control visibility and disables its input processing while hidden.
+Web changes iframe visibility without replacing the DOM element or MessagePort.
+Hide and show preserve the loaded page, readiness, and transport.
+Hidden views suppress user input and forwarded pointer events.
+
 Current signals should also stay narrow:
 
 - `webview_ready`
@@ -94,7 +103,7 @@ low-level API independent of Godot CEF while avoiding a global allow policy.
 
 Higher-level invocation APIs do not enter Kirie core. Confirmed application
 capabilities are implemented above it through packages such as Platform, Tray,
-and Notifications.
+Notifications, and QR.
 
 For the current milestone, Kirie should treat `KirieNode` as the public
 scene-tree ownership unit for a platform WebView. A user may place a
@@ -133,7 +142,7 @@ The implemented Platform capabilities are:
 - always-on-top
 - centering on the current display
 - system-wide global shortcuts on macOS and Windows
-- [Android system Back requests](https://github.com/gd-kirie/gd-kirie/blob/9f576e16a7ad776ba839c26b30426105dada875a/docs/decisions/0005-add-android-system-back-to-the-platform-layer.md)
+- [Android system Back requests](https://github.com/gd-kirie/gd-kirie/blob/48205bd364f0d22aed9884ffdba2faabe9bafcec/docs/decisions/0005-add-android-system-back-to-the-platform-layer.md)
 
 Global shortcuts use Godot logical keys and explicit register/unregister
 operations. The browser receives pressed and released states through one
@@ -143,7 +152,7 @@ hot-key registration. Windows shares one lazy `WH_KEYBOARD_LL` hook across
 Platform hosts, filters it to host-owned registrations, and posts accepted
 state changes to Godot's main thread. The Windows choice and its non-exclusive
 conflict semantics are recorded in
-[ADR-0003](https://github.com/gd-kirie/gd-kirie/blob/9f576e16a7ad776ba839c26b30426105dada875a/docs/decisions/0003-use-a-low-level-keyboard-hook-for-windows-global-shortcuts.md).
+[ADR-0003](https://github.com/gd-kirie/gd-kirie/blob/48205bd364f0d22aed9884ffdba2faabe9bafcec/docs/decisions/0003-use-a-low-level-keyboard-hook-for-windows-global-shortcuts.md).
 Linux global-shortcut backends remain pending work rather than excluded
 platforms.
 
@@ -153,7 +162,7 @@ Android system Back is forwarded from the bound window's
 application. The application keeps Godot's `SceneTree.quit_on_go_back`
 disabled while it handles Back; the Platform host does not change that setting.
 The choice is recorded in
-[ADR-0005](https://github.com/gd-kirie/gd-kirie/blob/9f576e16a7ad776ba839c26b30426105dada875a/docs/decisions/0005-add-android-system-back-to-the-platform-layer.md).
+[ADR-0005](https://github.com/gd-kirie/gd-kirie/blob/48205bd364f0d22aed9884ffdba2faabe9bafcec/docs/decisions/0005-add-android-system-back-to-the-platform-layer.md).
 
 ## Tray plugin
 
@@ -170,11 +179,12 @@ GdKirie.Tray.EventaAdapter -> GdKirie.Tray -> Rust GDExtension -> tray-icon / mu
 
 The C# SDK works without WebView or Eventa. The optional Eventa adapter borrows
 the application's context and forwards browser operations to the SDK.
-The npm plugin installs the adapter and the `addons/kirie_tray` GDExtension.
+Both APIs ship in the `GdKirie.Tray` NuGet package.
+The npm plugin installs that package and the `addons/kirie_tray` GDExtension.
 
 API, ownership, and platform behavior are documented in
 [kirie-plugins](https://github.com/gd-kirie/kirie-plugins/blob/main/packages/tray/README.md).
-The [forwarding decision](https://github.com/gd-kirie/kirie-plugins/blob/main/docs/decisions/0017-keep-tray-a-thin-forwarding-layer.md)
+The [forwarding decision](https://github.com/gd-kirie/kirie-plugins/blob/main/docs/decisions/0001-keep-tray-a-thin-forwarding-layer.md)
 is maintained with the plugin.
 
 The public API is independent of Uninvoke. Any Uninvoke-specific names, event
@@ -207,7 +217,16 @@ it does not add a second notification implementation or a project-root
 `ios/plugins` shim. IDs remain caller-owned strings, activations route only to
 the live host that published them, and richer scheduling APIs remain outside
 the current contract. This boundary is recorded in
-[ADR-0014](https://github.com/gd-kirie/gd-kirie/blob/9f576e16a7ad776ba839c26b30426105dada875a/docs/decisions/0014-extract-notifications-into-a-kirie-plugin.md).
+[ADR-0014](https://github.com/gd-kirie/gd-kirie/blob/48205bd364f0d22aed9884ffdba2faabe9bafcec/docs/decisions/0014-extract-notifications-into-a-kirie-plugin.md).
+
+## QR plugin
+
+The optional [QR plugin](https://github.com/gd-kirie/kirie-plugins/blob/main/packages/qr/README.md)
+borrows the application's Eventa context and KirieNode.
+It hides the existing WebView while Godot shows the camera preview.
+Core provides WebView visibility forwarding; camera ownership, permissions, and native dependencies stay in the QR plugin.
+
+## Scene ownership and resources
 
 Windows pointer passthrough is the one initial native exception. Godot's current
 Windows hit-test path returns `HTTRANSPARENT`, whose forwarding scope is limited
@@ -247,10 +266,9 @@ metadata for the native plugin to read at runtime. On iOS, it writes matching
 Info.plist values. The iOS ATS widening plist block is injected only when
 `kirie/debug/allow_tls_bypass` is enabled.
 
-Android native artifact selection is separate from application debug behavior.
-Exports use `Kirie-release.aar` by default. Repository-local Android native
-debugging can opt into `Kirie-debug.aar` for a single export by passing
-`-- --kirie-android-aar=debug` to the Godot export command.
+Android exports use `moe.gdkirie.kirie:core:<version>` from Maven Central by
+default. Local testing publishes `<version>-local` to Maven Local (`mise run build:android-aar`)
+and selects it via `-- --kirie-android-maven-local`.
 
 Android application command line arguments are part of the export preset. A
 single export can replace them by passing
@@ -382,8 +400,10 @@ starting the app, and iOS `run` installs the selected `.app` before launching
 it. `kirie export ios` first asks Godot for the Xcode project and then invokes
 `xcodebuild` to produce an installable `.app`; without `--device` it builds for
 the iOS Simulator, while `--device <UDID>` selects a physical-device build
-and lets Xcode use the local Apple Development signing configuration. `build`,
-`export`, and `run` default to `production` mode and
+and lets Xcode use the local Apple Development signing configuration.
+Simulator runs stream Godot's file log from the app's data container.
+
+`build`, `export`, and `run` default to `production` mode and
 should accept `--mode <mode>` for `development`, `staging`, or other
 user-defined modes once that option is implemented. `dev` should never run the
 production web build because it owns the Vite hot-reload server; desktop
@@ -497,8 +517,8 @@ user-managed.
 `kirie.config.ts` lists active plugin descriptors in its `plugins` array.
 The `kirie/plugin/core` descriptor declares the required Kirie addon, the
 optional desktop Godot CEF addon, and the `GdKirie.EventaAdapter` and
-`GdKirie.Platform` NuGet packages. The Kirie addon is bundled with the npm
-package; Godot CEF remains a large external archive pinned by URL and SHA-256.
+`GdKirie.Platform` NuGet packages. The Kirie addon is downloaded from the
+GitHub Release; Godot CEF is pinned by URL and SHA-256.
 `packages/cli/src/commands/doctor/addons.ts` validates either source before atomically
 replacing an installation. Doctor skips plugin .NET dependencies when the
 Godot project has no `.csproj`.
@@ -714,7 +734,7 @@ The platform mapping for this pre-page-script injection is:
   document-beginning script that runs before page JavaScript, while the DOM tree
   might not be ready.
 - iOS: `WKUserScript` with `WKUserScriptInjectionTime.atDocumentStart`, added to
-  the `WKUserContentController` before the `WKWebView` loads content. Apple
+  the `WKWebView` loads content. Apple
   documents this as after creation of the webpage document element but before
   loading other content.
 - Godot CEF: set `CefTexture.preload_script` or `preload_script_path` before the
@@ -738,6 +758,9 @@ scripts. Kirie's HTML rewrite is therefore an intentional first step, not the
 final preferred backend hook.
 
 ## iOS packaging direction
+
+The native iOS backend requires iOS 16 or later. Application export presets
+must use the same minimum version or a later version.
 
 For the current milestone, iOS should follow the same addon-centered shape as
 Android:
@@ -885,8 +908,8 @@ uses the root `GdKirie.slnx`, and provides a NuGet source bridge for connecting
 to addon-shipped `KirieClient.cs` without putting Eventa files in
 `addons/kirie`.
 
-`GdKirie.EventaAdapter` is `net10.0` only. Projects targeting `net8.0` or
-`net9.0` are expected to fail restore or build when they reference it. Do not
+`GdKirie.EventaAdapter` is `net11.0` only. Projects targeting `net10.0` or
+older are expected to fail restore or build when they reference it. Do not
 copy Eventa protocol logic into Kirie to bypass the upstream Eventa .NET target
 framework.
 
